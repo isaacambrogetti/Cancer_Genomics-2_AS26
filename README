@@ -1,0 +1,10 @@
+find things that are present in the tumor sample and not in others.
+add account class to slurm otherwise doens't work
+
+compare the output of the two tools
+
+the use FACETS (or similar) -> it is already run and you can just get the output.
+purity (percentage of the tumor in your sample: signal dilution) get this number at the end of the analysis
+ploidy (cancer is known to have duplicated or more genome)
+
+Use R for the FACETS results to get better plots.

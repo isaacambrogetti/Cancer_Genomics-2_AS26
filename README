@@ -8,3 +8,49 @@ purity (percentage of the tumor in your sample: signal dilution) get this number
 ploidy (cancer is known to have duplicated or more genome)
 
 Use R for the FACETS results to get better plots.
+
+bcf output from manta, use bcftools to analyze it, it's the same as vcf but binary
+
+summary:
+```{bash}
+# somatic variants detected count:
+zcat results/manta/results/variants/somaticSV.vcf.gz | grep -cv '^[[:space:]]*#'
+82
+
+apptainer exec --bind /data $container bcftools view results/delly/delly_somatic.bcf | grep -cv '^[[:space:]]*#'
+10
+
+# candidates found in manta:
+zcat results/manta/results/variants/candidateSV.vcf.gz | grep -cv '^[[:space:]]*#'
+125378
+
+# raw in delly:
+apptainer exec --bind /data $container bcftools view results/delly/delly_raw.bcf | grep -cv '^[[:space:]]*#'
+89605
+```
+
+```{bash}
+# Passed by both tools:
+awk -F'\t' 'NR==1 || ($6=="PASS" && $7=="PASS")' results/merged/somatic_SV_merged.tsv
+chrom1  pos1    chrom2  pos2    svtype  manta_filter    delly_filter
+chr1    25283660        chr1    25409849        INV     PASS    PASS
+
+# Detected by both tools. Neither filter column is NA:
+awk -F'\t' 'NR==1 || ($6!="NA" && $7!="NA")' results/merged/somatic_SV_merged.tsv
+chrom1  pos1    chrom2  pos2    svtype  manta_filter    delly_filter
+chr1    25283660        chr1    25409849        INV     PASS    PASS
+chr1    227894537       chr1    227990144       DEL     MaxDepth        PASS
+chr3    87558390        chr19   4512571 BND     PASS    LowQual
+chr8    49041532        chr12   16754820        BND     PASS    LowQual
+chr9    83888013        chr9    85841926        INV     MinSomaticScore PASS
+chr21   10452432        chr22   10754723        BND     MaxDepth        PASS
+
+# Passed by one tool, detected but not passed by the other. There are two cases, joined with ||:
+awk -F'\t' 'NR==1 || ($6=="PASS" && $7!="PASS" && $7!="NA") || ($7=="PASS" && $6!="PASS" && $6!="NA")' results/merged/somatic_SV_merged.tsv
+chrom1  pos1    chrom2  pos2    svtype  manta_filter    delly_filter
+chr1    227894537       chr1    227990144       DEL     MaxDepth        PASS
+chr3    87558390        chr19   4512571 BND     PASS    LowQual
+chr8    49041532        chr12   16754820        BND     PASS    LowQual
+chr9    83888013        chr9    85841926        INV     MinSomaticScore PASS
+chr21   10452432        chr22   10754723        BND     MaxDepth        PASS
+```

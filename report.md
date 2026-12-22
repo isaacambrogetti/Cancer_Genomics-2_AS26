@@ -41,7 +41,7 @@ Two callers are used because they find SVs in different ways, and agreement betw
 - **Manta** assembles each candidate breakpoint into a contig from discordant pairs and split reads, so its breakpoints are usually base-pair exact.
 - **Delly** clusters discordant pairs and split reads and refines the breakpoint by split-read alignment; where there are no split reads, its breakpoint is only known to within a few hundred bp.
 
-Both run in tumor/normal mode: an SV counts as somatic only if it has support in the tumor and none (or almost none) in the normal.
+Both run in tumor/normal mode: a SV counts as somatic only if it has support in the tumor and none (or almost none) in the normal.
 
 ### 1.1 Manta (`src/01_manta.sh`)
 
@@ -80,11 +80,6 @@ apptainer exec --bind /data $CONTAINER delly filter \
     $OUTDIR/delly_raw.bcf
 ```
 
-**Why it is done like this**
-- `delly sr` is the short-read caller of recent Delly versions (it used to be called `delly call`). Tumor and normal are called together, so each SV is genotyped in both samples. That is what lets the next step decide whether it is somatic.
-- `delly filter -f somatic` keeps calls with support in the tumor and none in the control. `samples.tsv` says which sample is which.
-- No exclude file (`-x`) was given. Delly offers one that masks centromeres, telomeres and other repeat-rich regions. Without it, some calls fall in those regions (see the chr21–chr22 artefact in 3.6); they are removed by inspection instead.
-
 ### 1.3 Raw numbers
 
 | | Manta | Delly |
@@ -98,8 +93,6 @@ Counted with:
 zcat results/manta/results/variants/somaticSV.vcf.gz | grep -vc '^#'
 apptainer exec --bind /data $container bcftools view results/delly/delly_somatic.bcf | grep -vc '^#'
 ```
-
-Delly's somatic filter is much stricter than Manta's.
 
 ---
 
@@ -433,7 +426,7 @@ In IGV, a breakpoint region holds hundreds of normal reads, and the few that sup
 ## 4. Copy number, purity, ploidy and clonality (FACETS)
 
 ### 4.1 Input and orientation check
-The course provided the SNP read counts (`/data/courses/cancergenomics/2026/facets/AD2881__AD2882.snp_pileup.gz`, made with `snp-pileup` at common SNP positions). The file is named tumor first, but FACETS assumes that column 1 is the normal and column 2 the tumor, so I checked the column order before running.
+The course provided the SNP read counts (`/data/courses/cancergenomics/2026/facets/AD2881__AD2882.snp_pileup.gz`, made with `snp-pileup` at common SNP positions). The file is named tumor first, but FACETS assumes that column 1 is the normal and column 2 the tumor, so I checked with AI the column order before running.
 
 Across the genome, the sites heterozygous in column 1 lose their 50/50 balance in column 2. On chr17p, about 1.5% of those sites fall outside 0.25–0.75, against about 0.7% in the background. The reverse doesn't happen. So column 1 is AD2882 (normal) and column 2 is AD2881 (tumor), as FACETS expects.
 
@@ -491,7 +484,7 @@ It cuts the genome into segments where both are constant, then finds the purity 
 **Why these parameters**
 - **Two passes.** `--purity-cval 500` is a coarse segmentation (high penalty = few, long segments) used only to fit purity and ploidy: long segments give stable estimates and are not thrown off by noise. `--cval 150` is a finer segmentation, called with that fit, to find smaller events such as the 1.35 Mb 12p gain.
 - **`--normal-depth 20`.** The default minimum normal depth is 35, which suits exomes. The normal here is about 32x median coverage, so at 35 most SNPs would have been thrown away.
-- **`--seed 100`.** FACETS samples SNPs at random (one per 250 bp window, `snp_nbhd`), so a fixed seed makes the result reproducible.
+- **`--seed 100`.** FACETS samples SNPs at random so the seed makes the result reproducible.
 - **`--genome hg38`** matches the reference of the BAMs; it sets centromere positions and the gene annotation.
 - **`--everything`** also writes the gene-level and arm-level tables and the QC file.
 
@@ -642,32 +635,16 @@ Every event seen by both callers passes in at least one of them; the non-PASS ve
 - `MinSomaticScore` (Manta): too little confidence that the event is absent from the normal;
 - `LowQual` (Delly): too few reads for a confident genotype.
 
-The 11 events that PASS in only one tool and were not called by the other:
-
-| Event | Size | Caller |
-|---|---|---|
-| BND chr1:30,680,250 to chr9:129,514,661 | | Manta |
-| DUP chr1:56,719,767 | 87 bp | Manta |
-| DEL chr2:60,558,713 | 55 bp | Manta |
-| DEL chr2:117,982,086 | 112 bp | Delly |
-| DUP chr2:240,037,850 | 54 bp | Manta |
-| BND chr7:92,552,093 to chr16:64,162,393 | | Manta |
-| BND chr9:42,001 to chr12_GL877875v1_alt | | Manta |
-| BND chr9:65,285,735 to chr9:65,735,690 | | Manta |
-| DEL chr9:109,523,765 | 641 bp | Delly |
-| DEL chr18:75,858,051 | 326 bp | Delly |
-| BND chr21:9,246,344 to chr4_GL000008v2_random | | Delly |
-
 ### 5.2 Reads supporting the SVs and IGV
 
-| Event | Tumor pairs | Tumor split | Normal pairs | Normal split | Pair orientation (tumor) |
-|---|---|---|---|---|---|
-| INV chr1:25,283,660 | 8 | 0 | 0 | 0 | −/− ×7 |
-| DEL chr1:227,894,537 | 2 | 4 | 0 | 0 | +/− ×2 |
-| BND chr3:87,558,390 to chr19:4,512,571 | 4 | 6 | 0 | 0 | −/− ×4 |
-| BND chr8:49,041,532 to chr12:16,754,820 | 5 | 4 | 0 | 0 | −/+ ×5 |
-| INV chr9:83,888,013 | 15 | 0 | **3** | 0 | +/+ ×10, −/− ×4 |
-| BND chr21:10,452,432 to chr22:10,754,723 | 14 | 0 | 0 | 0 | +/+ ×11, −/− ×3 |
+| Event                                    | Tumor pairs | Tumor split | Normal pairs | Normal split | Pair orientation (tumor) |
+| ---------------------------------------- | ----------- | ----------- | ------------ | ------------ | ------------------------ |
+| INV chr1:25,283,660                      | 8           | 0           | 0            | 0            | −/− ×7                   |
+| DEL chr1:227,894,537                     | 2           | 4           | 0            | 0            | +/− ×2                   |
+| BND chr3:87,558,390 to chr19:4,512,571   | 4           | 6           | 0            | 0            | −/− ×4                   |
+| BND chr8:49,041,532 to chr12:16,754,820  | 5           | 4           | 0            | 0            | −/+ ×5                   |
+| INV chr9:83,888,013                      | 15          | 0           | **3**        | 0            | +/+ ×10, −/− ×4          |
+| BND chr21:10,452,432 to chr22:10,754,723 | 14          | 0           | 0            | 0            | +/+ ×11, −/− ×3          |
 
 In every screenshot below:
 - the top tracks are the support-read BAMs for the tumor, coloured by pair;
@@ -689,24 +666,9 @@ In every screenshot below:
 
 Neither gene is a known cancer gene.
 
-**Caution:** *RHCE* sits next to its paralog *RHD* in an inverted segmental duplication. Reads in this region can map to the wrong copy, and that mismapping can look like an inversion. Clean absence in the normal argues for a real somatic event. A fully confirmed inversion would also show the reciprocal junction, with +/+ pairs; only −/− pairs are seen here.
+**Verdict:** probably real, balanced, functionally unremarkable.
 
-**Verdict:** probable real, balanced, functionally unremarkable.
-
-#### BND chr3:87,558,390 to chr19:4,512,571 (Manta PASS, Delly LowQual)
-![BND chr3-chr19](figures/igv_BND_chr3_chr19.png)
-
-**Evidence**
-- 4 pairs plus 6 split reads in the tumor, 0 in the normal.
-- The soft-clipped parts of the split reads (multicoloured blocks) all stop at the same base on both chromosomes. This is the strongest read-level evidence of all six events.
-
-**Genes:** the chr19 end lies in *PLIN4* (perilipin 4, a lipid-droplet coat protein). The chr3 end is intergenic.
-
-**Copy number:** FACETS puts a segment boundary at chr3:87,558,600, about 200 bp from the breakpoint, but both sides are diploid. There is no copy-number change.
-
-**Verdict:** real somatic translocation (Delly's LowQual is a low-read-count call). Probably a passenger.
-
-#### BND chr8:49,041,532 to chr12:16,754,820 (Manta PASS, Delly LowQual): the key finding
+#### BND chr8:49,041,532 to chr12:16,754,820 (Manta PASS, Delly LowQual)
 ![BND chr8-chr12](figures/igv_BND_chr8_chr12.png)
 
 **Evidence**
@@ -721,225 +683,64 @@ Neither gene is a known cancer gene.
 
 **Verdict:** real, copy-number-associated. Probably an **unbalanced translocation** that brought gained 8q material and the 12p amplicon together.
 
-#### DEL chr1:227,894,537 to 227,990,144 (Manta MaxDepth, Delly PASS)
-![DEL chr1](figures/igv_DEL_chr1_227894537.png)
+### 5.3 FACETS: purity, ploidy and copy number
 
-**Evidence**
-- 2 pairs plus 4 split reads in the tumor.
-- But the normal BAM also contains a read soft-clipped at the same position.
-- Tumor coverage shows no drop. A 96 kb heterozygous deletion at purity 0.3 would lower coverage by only about 15%, so this is not strong evidence either way.
-- FACETS calls the region diploid. Manta flagged it for excess depth.
 
-**Verdict:** weak; possibly an artefact or a germline/low-level event. Not worth following up.
+| Measure                        | Value                                            |
+| ------------------------------ | ------------------------------------------------ |
+| **Purity**                     | **0.30** (only 30% of the cells are tumor cells) |
+| **Ploidy**                     | **2.1** (near-diploid, no genome doubling)       |
+| Genome with copy-number change | 17%                                              |
+| Genome with LOH                | practically none                                 |
 
-#### INV chr9:83,888,013 to 85,841,926 (Manta MinSomaticScore, Delly PASS)
-![INV chr9](figures/igv_INV_chr9_83888013.png)
-
-**Evidence**
-- This has the most support of any event: 15 pairs in the tumor, in both +/+ and −/−, so both junctions of a real inversion are present.
-- **It also has 3 supporting pairs in the normal.** That is exactly why Manta gave it a low somatic score.
-- The *LOC389765* side is full of mismatches in both samples, which points to a repetitive or paralogous region.
-
-**Genes:** *KIF27* (kinesin) and the *LOC389765* pseudogene.
-
-There are two explanations:
-- a germline (or mosaic) polymorphic inversion, or
-- a somatic inversion that also shows up in the adjacent normal because tumor cells contaminate it.
-
-The tumor/normal read ratio (15 vs 3, about 5:1) at similar depth leans towards the second. A germline heterozygous inversion would give about 1:1.
-
-**Verdict:** unresolved. Worth discussing as a possible sign of tumor-in-normal contamination.
-
-#### BND chr21:10,452,432 to chr22:10,754,723 (Manta MaxDepth, Delly PASS)
-![BND chr21-chr22](figures/igv_BND_chr21_chr22.png)
-
-**Evidence**
-- 14 pairs, 0 split reads.
-- Both ends are pericentromeric, next to the acrocentric centromeres of chr21 and chr22, in *BAGE2* pseudogene and satellite sequence.
-- The mates on chr22 are drawn translucent, which in IGV means low mapping quality.
-- Manta flagged it for excess depth, typical of collapsed repeats.
-
-**Verdict:** mapping artefact between the near-identical acrocentric short-arm regions. Delly's exclude file (see 1.2) would have masked it.
-
-### 5.3 FACETS global fit
-
-| Measure | Value |
-|---|---|
-| **Purity** | **0.30** |
-| **Ploidy** | **2.1** |
-| Genome doubled | no |
-| Fraction of genome with copy-number change | 0.17 |
-| Fraction with LOH | 0.0003 |
-| Alternative fits | none (`diplogr_flag = FALSE`, `n_alternative_diplogr = 0`) |
+  
 
 ![FACETS hisens](figures/facets_hisens.png)
 
-How to read the plot:
-- **Panel 1, copy-number log-ratio** (tumor/normal depth): gains show only as small upward steps on 3q, 5p, 8q, 9q, 12p and 17p. With 70% normal cells diluting the tumor, a one-copy gain moves the log-ratio by only about +0.1.
-- **Panel 2, allelic log-odds-ratio:** the two lines stay close together almost everywhere, which means no LOH.
-- **Panels 3–4, integer copy number:** black is total copy number, red is the minor allele.
-- **The CF bars** show the fraction of cells carrying each event. Beige means clonal, i.e. at the purity value; blue means subclonal.
+  
 
-The coarse-pass plot is `figures/facets_purity.png`.
+**What the genome plot shows.** The panels are aligned, so an event is real when it shows up at the same position in several of them:
+- **Top (depth log-ratio):** the red segment line rises slightly on 3q, 5p, 8q, 9q, 12p and 17p. These regions have more reads than the rest of the genome, i.e. extra copies. The steps are tiny because 70% of the cells are normal and dilute the signal.
+- **Second (allele imbalance):** at the same places the two red lines move slightly apart. This means the two parental copies are no longer in balance, so one of them has been gained.
+- **Third (integer copy number):** FACETS turns this into whole numbers. Total copy number (black) goes from 2 to 3 in those regions, and to 4 on part of 8q, while the minor allele (red) stays at 1 (2 on 8q). Nothing drops below 1, so no chromosome region has lost a parental copy (no LOH).
+- **CF bar:** beige means the change is in all tumor cells, blue means it is in only part of them.
 
-### 5.4 SV breakpoints on copy-number boundaries
+In short: the tumor has gained a few chromosome arms and lost nothing.
+
+  
 
 ![FACETS around SV breakpoints](figures/facets_sv_boundaries.png)
 
-- **chr12 (right):** the log-ratio jumps exactly at the chr8–chr12 translocation breakpoint (16.75 Mb). From there the copy number forms a staircase: 5 copies for 0.5 Mb, 4 copies to 18.6 Mb, 3 copies to 34.3 Mb, then back to 2. The minor allele stays at 1, so all the extra copies come from one parental chromosome. A translocation that starts exactly where the gain starts is the expected signature of an **unbalanced translocation**: the derivative chromosome carries extra 12p material joined to chr8.
-- **chr8 (left):** the chr8 end of the same translocation (49.04 Mb) lies inside the 4-copy (4/2) part of 8q, in a piece with a higher cell fraction (47.1–49.6 Mb, 0.23) than the rest of 8q (0.15–0.19).
-- **chr9 (middle):** the Manta-only BND at 65.29 Mb sits 15 kb from the start of the 9q gain (65.27 Mb), so it is probably the break that produced it. The copy-number change supports a call that only one caller found.
+  
 
-Read evidence (IGV) and copy number (FACETS) are measured from different data, so when both point at the same position they confirm each other.
+**What the zoom shows.** Here the blue dashed lines are SV breakpoints.
+- **chr12:** the log-ratio (top) and the copy number (bottom) jump up together exactly at the chr8–chr12 breakpoint. The DNA break seen in IGV and the copy-number change found by FACETS fall at the same place, so the break is probably what created the gain.
+- **chr9:** the same happens at the start of the 9q gain, 15 kb from a breakpoint found only by Manta.
+- **chr8:** the other end of the translocation lies inside the 8q gain, not at its edge.
 
-### 5.5 Clonality: how many tumor cell populations?
+  
 
 ![FACETS clonality](figures/facets_clonality.png)
 
-Each dot is a copy-number gain. The bottom axis is the cell fraction FACETS estimates (share of *all* cells in the sample); the top axis divides it by the purity to give the share of *tumor* cells.
-- **Clonal (red, at the purity line):** the 17p gain and the focal 12p gain are in every tumor cell, so they arose before the last common ancestor of the tumor (the "trunk").
-- **Subclonal (blue, 45–75% of tumor cells):** all the other gains (3q, 5p, 8p, 8q, 9q, rest of 12p) are only in part of the tumor. The tumor is therefore **heterogeneous**: at least two cell populations, a founder clone and a subclone that grew out of it.
-- The subclonal dots are not all at the same level: 8q (distal) and 9q sit at about 65%, 3q, 5p and 12p at about 45–50%. This may be noise in the fit (each gain moves the log-ratio by only ~0.1 at this purity), or a nested structure in which an 8q/9q subclone later gave rise to a 3q/5p/12p sub-subclone. Copy number alone cannot tell these apart; SNV allele fractions could.
-
-### 5.6 Copy-number changes
-
-The fraction of cells is a share of the whole sample, so its maximum is the purity (0.30). Dividing by 0.30 gives the share of tumor cells.
-
-| Region | Copies (total / minor) | Fraction of cells | Share of tumor cells | Genes of interest in the segment |
-|---|---|---|---|---|
-| 17p (0.32–21.85 Mb) | 3 / 1 | 0.30 | about 100%, **clonal** | *TP53*, *MAP2K4*, *NCOR1*, *FLCN* |
-| 12p focal (16.75–18.62 Mb) | 5 → 4 / 1 | 0.30 | about 100%, **clonal** | *PIK3C2G*, *RERGL* |
-| 8q (47.1–83.8 Mb) | 4 / 2 | 0.15–0.23 | 50–75% | *PRKDC*, *MCM4*, *SNAI2*, *SOX17*, *NCOA2* |
-| 8q (84.6–141.3 Mb) | 3 / 1 | 0.19 | about 65% | *MYC*, *RAD21*, *NBN* |
-| 8p focal (24.0–25.7 Mb) | 3 / 1 | 0.14 | about 45% | |
-| 9q (65.3–133.0 Mb) | 3 / 1 | 0.19 | about 65% | *PTCH1*, *FANCC*, *KLF4* |
-| 3q (136.4 Mb to qter) | 3 / 1 | 0.15 | about 50% | *PIK3CA*, *ATR* |
-| 5p (pter–45.9 Mb) | 3 / 1 | 0.14 | about 45% | *TERT*, *SDHA* |
-| 12p (18.65–34.3 Mb) | 3 / 1 | 0.14 | about 45% | *KRAS*, *RECQL*, *LDHB* |
-| 17p tel (0.15–0.32 Mb) | 1 / 0 | 0.22 | about 70% | (tiny, 170 kb) |
-
-No deletion, homozygous deletion or LOH of any known tumor suppressor gene was found: *CDKN2A*, *STK11* and *ETV6* are all 2/1.
-
-### 5.7 Checks on the calls
-- **Is 17p copy-neutral LOH (arm-level file) or a gain without LOH (fine segments)?** The two FACETS outputs disagree, so I measured how far tumor allele fractions move from 50% at SNPs heterozygous in the normal.
-  - 17p: mean |BAF − 0.5| = 0.095
-  - diploid 12q: 0.068
-  - expected for a gain without LOH (3 copies, 1 minor, purity 0.3): about 0.065 above baseline noise
-  - expected for LOH: about 0.20
-
-  So the gain without LOH is the better fit: **TP53 is gained but not lost.**
-  - 17q, which is diploid, is also slightly raised (0.087), so chr17 may carry some extra low-level imbalance.
-- **Does the focal 12p gain look real in the allele fractions?** Yes. Its |BAF − 0.5| is 0.134, twice the diploid baseline, which fits 4 copies with 1 minor allele.
-- **Does the 8q 4-copy segment look balanced?** Yes. It sits at 0.066, the baseline, which fits 4 copies with 2 minor alleles.
-- **chrX** alternates between calls of "1 copy lost" and "indeterminate". This is a known weakness of FACETS on chrX and I don't interpret it. Small single-copy "losses" next to centromeres (chr1 pericentromeric heterochromatin, chr2, chr3, chr15) and on acrocentric short arms are also artefacts of repetitive sequence.
-
-### 5.8 SVs that land on copy-number boundaries
-
-I compared every merged SV breakpoint with every FACETS segment boundary where copy number changes:
-
-| SV | Filters | Nearest copy-number boundary | Distance |
-|---|---|---|---|
-| BND chr8:49,041,532 to chr12:16,754,820 | Manta PASS / Delly LowQual | chr12: diploid → 5/1 then 4/1 gain, fraction of cells 0.30 | 0 (falls in the SNP gap at the boundary) |
-| BND chr9:65,285,735 to chr9:65,735,690 | Manta PASS only | chr9: diploid → 3/1 gain, fraction of cells 0.19 | 15 kb |
-
-These are the two SVs with independent support: copy number confirms the read evidence.
+  
+**Clonality.** Each dot is a gain. The dots on the dashed line (17p and the focal 12p gain) are in every tumor cell, so they happened early. All the others are in only about 45–75% of the tumor cells, so they belong to a later subclone. These estimates rest on very small shifts in the log-ratio and should be taken as rough.
 
 ---
 
-## 6. Which SVs to look at beyond the intersection of the two callers
+## 6. Critical assessment: why no meaningful SV was found
 
-Requiring a variant in both Manta and Delly leaves 1 event. That filter is too strict for this sample for three reasons, all from the FACETS fit:
+After calling, merging and checking by eye, **this analysis does not find any structural variant that could plausibly be driving this cancer.** The few credible events hit no cancer genes, and even the best one is close to the detection limit. Several reasons, partly about the data and partly about the tools, explain this:
 
-1. **Low purity means few supporting reads.** At purity 0.30, a clonal heterozygous SV in a diploid region has a variant allele fraction of about 0.15. At 30–35x coverage that is about 5 supporting reads. A subclonal event (45–65% of tumor cells) gets only 2–3.
-   - This is just where Delly's `LowQual` (too few reads for a confident genotype) and Manta's `MinSomaticScore` cut off.
-   - Two of the three best-supported real events (chr3–chr19 and chr8–chr12) fail one caller for this reason alone.
-   - **So accept PASS in either caller, then validate with reads and copy number.**
-
-2. **The genome is near-diploid, with gains and almost no losses or LOH.** The SVs to expect are those that **create copy-number gains**:
-   - **tandem duplications (DUP)**
-   - **unbalanced translocations or BNDs at gain boundaries**
-
-   Deletions should be rare, and FACETS sees no heterozygous loss outside a 170 kb telomeric piece of 17p. Inversions and balanced translocations leave no copy-number trace, so they rest on read evidence alone.
-
-   **Copy-number boundaries are therefore the best guide.** Each boundary in the table below needs a DNA break, so an SV should be found there.
-
-   | Boundary | Copy-number change | SV found in somatic calls? |
-   |---|---|---|
-   | chr12:16.75 Mb | diploid → 5/1, fraction of cells 0.30 | **yes**: chr8–chr12 BND |
-   | chr12:17.27 Mb | 5 → 4 copies | — |
-   | chr12:18.62 Mb | 4 → 3 copies | — |
-   | chr12:34.33 Mb | 3 copies → diploid | — |
-   | chr8:24.04 Mb | gain start | — |
-   | chr8:25.69 Mb | gain end | — |
-   | chr8:45.9–47.1 Mb | 8q gain start | — |
-   | chr8:83.77 Mb | step inside the 8q gain | — |
-   | chr8:84.63 Mb | step inside the 8q gain | — |
-   | chr8:141.29 Mb | gain end | — |
-   | chr9:65.27 Mb | 9q gain start | **yes**: Manta-only BND 65,285,735 |
-   | chr9:133.01 Mb | gain end | — |
-   | chr3:136.40 Mb | 3q gain start | — |
-   | chr5:45.90 Mb | 5p gain end, near the centromere: possibly a whole-arm event or isochromosome | — |
-   | chr17:0.32 Mb | 17p gain start | — |
-   | chr17:21.85 Mb | 17p gain end, near the centromere | — |
-
-   For the boundaries with no somatic call, search the unfiltered candidate sets (Manta `candidateSV.vcf.gz`, Delly `delly_raw.bcf`) within about 50–100 kb, which is the resolution of the segment ends. A candidate there that is missing from the normal is a real somatic event the somatic filters removed for low read count.
-
-3. **The normal is adjacent tissue and may contain tumor cells.** If some tumor cells are in the normal, true somatic SVs get a few reads in the normal and are filtered as germline: Manta `MinSomaticScore`, Delly's somatic filter. The chr9 inversion (15 tumor reads vs 3 normal reads) may be such a case.
-   - Read support in the normal well below that in the tumor (≤ 1:4) is not a reason to drop a call; it is a reason to look closer.
-   - The same contamination makes FACETS underestimate purity and cellular fractions slightly.
-
-**What to deprioritise:** calls whose only filter is `MaxDepth`, or that sit next to centromeres, satellites or alt/random contigs. These are collapsed-repeat artefacts: chr21–chr22, chr9:42,001 to chr12_alt, chr21 to chr4_random. Also deprioritise DUP/DEL calls under about 100 bp: chr1 87 bp DUP, chr2 55 bp DEL, chr2 54 bp DUP. These are indel-sized and better handled by a small-variant caller.
-
-**Practical next step:** run `src/05_support_reads.sh` on all 17 events that PASS in either caller, not just the 6 detected by both, and add the boundary candidates from point 2. Then rank events by:
-1. split + pair reads in the tumor;
-2. reads in the normal (0, or much lower than the tumor);
-3. whether a breakpoint coincides with a copy-number boundary.
+1. **The data are not sensitive enough.** With only 30% tumor cells, a heterozygous SV present in every tumor cell is carried by about 15% of the DNA molecules. At ~30–35x coverage that leaves about 5 supporting reads, and only 2–3 for a subclonal event. This is exactly where the callers' thresholds sit (`LowQual`, `MinSomaticScore`). Real events are lost, and the ones that survive are borderline. Detecting SVs reliably in a sample like this would need much higher depth (60–100x) or a purer tumor sample.
+2. **The two callers disagree.** Manta reports 48 somatic events, Delly 10, and only 6 overlap. When two tools using similar read evidence agree this little, most calls are near the noise level. Requiring agreement removes almost everything, and accepting a single caller lets artefacts in.
+3. **Short reads struggle in repeats.** Several calls sit in repetitive or duplicated DNA (*RHCE*/*RHD*, the chr21–chr22 centromeric regions, *KIF27*). There, a mis-mapped read looks exactly like an SV read. Manta's `MaxDepth` flag catches some of these, but not all. Long-read sequencing would resolve them.
+4. **The normal may not be fully normal.** The control is adjacent tissue. If it holds some tumor cells, true somatic SVs get a few reads in the normal and are filtered out as germline (the chr9 inversion has 15 tumor vs 3 normal reads). A blood sample would make a cleaner control.
+5. **The cancer is probably not driven by SVs.** The copy-number profile is quiet: mostly whole-arm gains, no losses, no LOH, no genome doubling. Gains of whole arms usually come from chromosomes mis-segregating during cell division, not from rearrangements. The driver is more likely a point mutation or small indel, which this analysis does not look at. SNV/indel calling would be the natural next step.
 
 ---
 
-## 7. Conclusion: the story
+## 7. Conclusion
 
-**The sample.**
-- Only about **30% of the cells in the tumor sample are cancer cells.** The remaining 70% is normal tissue that dilutes every somatic signal.
-- The adjacent "normal" probably contains a few tumor cells as well, so even 30% may be an underestimate.
-
-**The genome.**
-- The tumor is **near-diploid (ploidy about 2.1) with no whole-genome doubling.**
-- Only 17% of the genome has changed copy number, and loss of heterozygosity is practically absent.
-- Rearrangements are few: out of more than 200,000 raw candidates, about 15 credible somatic SVs remain, and IGV clearly confirms 3 of them.
-
-This is a **quiet, low-instability genome**. It shows no sign of the chromothripsis, widespread LOH or genome doubling typical of advanced, TP53-driven carcinomas.
-
-**The trunk (events in every tumor cell).** Two changes have a cellular fraction equal to the purity, so every cancer cell carries them and they are probably early:
-1. **A gain of 17p** (3 copies, both parental alleles kept). It includes *TP53*, but *TP53* is **gained, not lost**. If *TP53* is mutated in this tumor, the classic "mutation + LOH" route did not happen. This is worth checking with SNV calling.
-2. **A focal 4–5-copy gain at chr12:16.75–18.6 Mb**, whose start coincides exactly with the **chr8:49.0 Mb to chr12:16.75 Mb translocation**. The read evidence (5 pairs + 4 split reads, none in the normal) and the copy-number evidence are independent, so this is the best-supported rearrangement in the dataset. It is most likely an unbalanced translocation that created a small 12p amplicon, possibly attached to the gained 8q material. No well-known oncogene sits in the gained core; *PIK3C2G* is the only protein-coding gene in it. So it may be an early structural scar rather than a driver.
-
-**The branch (a subclone).** A second group of gains is present in about 45–65% of tumor cells (cellular fraction 0.14–0.19):
-- **8q**, including *MYC*, with a 4-copy piece next to the centromere
-- **9q**
-- **3q**, including *PIK3CA*
-- **5p**, including *TERT*
-- the rest of **12p**, including *KRAS*
-
-These events share similar fractions, so they probably arose in one expanding subclone that grew out of the founder clone (possibly in two steps, 8q/9q first, see 5.5). They are mostly whole-arm or near-whole-arm gains. That suggests mis-segregation during cell division (chromosomal instability), not repeated breaks. The Manta-only BND at chr9:65.29 Mb, 15 kb from the 9q gain boundary, may be the break that produced the 9q gain.
-
-The gained genes are textbook carcinoma oncogenes (*MYC*, *PIK3CA*, *TERT*, *KRAS*). Gains of 3q, 5p and 8q are among the most recurrent arm-level events across carcinomas, so this subclone is probably the more aggressive population. Each gain is only one extra copy in some of the cells, however, so the dosage effect is modest.
-
-**The other rearrangements** do not change copy number:
-- the chr1 *RSRP1*–*RHCE* inversion
-- the chr3–chr19 translocation into *PLIN4*
-
-They look real but hit no cancer genes. They are best read as passengers.
-
-The chr9 inversion near *KIF27* is the open question. Its reads in the normal are consistent with tumor cells in the adjacent tissue, which matters for how the whole somatic filtering should be read.
-
-**In one sentence:** a low-purity, near-diploid tumor whose founder clone carries a 17p gain and a translocation-linked focal 12p gain, with a later subclone (about half of the tumor cells) gaining 3q, 5p, 8q, 9q and 12p, where *MYC*, *PIK3CA*, *TERT* and *KRAS* sit, while structural rearrangements stay few and mostly neutral.
-
-### Limitations
-- **Low purity (0.30):** subclonal events below about 0.10 cellular fraction, and small heterozygous deletions, are below detection.
-- **Tumor-in-normal contamination** biases purity and cellular fractions downward and can hide somatic SVs.
-- **The SV set is small and heavily filtered.** Only events detected by both callers were checked at read level.
-- **No Delly exclude file** was used, so some repeat-region artefacts had to be removed by inspection.
-- **chrX copy number was not interpreted.**
-- **Gene annotation of breakpoints** comes from IGV RefSeq tracks, not from a systematic annotation tool.
-- **The two-subclone picture rests on copy number alone.** Confirming it needs SNV allele fractions, e.g. PyClone or FACETS CCF on somatic SNVs.
+- The sample has **low purity (30%)** and a **near-diploid, quiet genome**. Its only changes are single-copy gains of 3q, 5p, 8q, 9q, 12p and 17p, some in all tumor cells and some in a subclone.
+- **Structural variant calling gave no meaningful result.** The callers agree on very few events. The most convincing one, a chr8–chr12 translocation at the start of a 12p gain, touches no cancer gene.
+- Given the low purity, the modest depth and the possibly contaminated normal, small or subclonal SVs could not have been detected even if present. The copy-number profile suggests that this tumor is not driven by structural rearrangements.

@@ -24,18 +24,26 @@ samtools() { apptainer exec --bind /data $CONTAINER samtools "$@"; }
 mkdir -p $OUT
 printf "event\tsample\tpairs\tsplit_reads\tpair_strands(bp1/mate)\n" > $OUT/summary.tsv
 
-# reads in the window around (c, p) that link to (oc, op); prints: name  type  strands
+# Reads within +-W of breakpoint (c, p) that link to the other breakpoint (oc, op).
+# Prints one line per link:  read_name  pair|split  read_strand/partner_strand
+# (-F 0x900: primary alignments only, no secondary/supplementary)
 links() {  # bam c p oc op
-    samtools view -q $MINQ "$1" "$2:$(( $3 > W ? $3 - W : 1 ))-$(( $3 + W ))" |
+    samtools view -q $MINQ -F 0x900 "$1" "$2:$(( $3 > W ? $3 - W : 1 ))-$(( $3 + W ))" |
     awk -F'\t' -v oc="$4" -v op="$5" -v w=$W '
-        !and($2, 256) && !and($2, 2048) {
-            rs = and($2, 16) ? "-" : "+"; ms = and($2, 32) ? "-" : "+"
-            mc = ($7 == "=") ? $3 : $7
-            if (mc == oc && $8 >= op - w && $8 <= op + w) print $1 "\tpair\t" rs "/" ms
+        function near(c, p) { return c == oc && p >= op - w && p <= op + w }
+        {
+            strand      = and($2, 16) ? "-" : "+"
+            mate_strand = and($2, 32) ? "-" : "+"
+            mate_chrom  = ($7 == "=") ? $3 : $7
+            if (near(mate_chrom, $8)) print $1 "\tpair\t" strand "/" mate_strand
+
+            # SA:Z:chrom,pos,strand,CIGAR,MAPQ,NM;...  = the other pieces of a split read
             for (i = 12; i <= NF; i++) if ($i ~ /^SA:Z:/) {
                 n = split(substr($i, 6), sa, ";")
-                for (j = 1; j <= n; j++) if (split(sa[j], f, ",") >= 3 && f[1] == oc && f[2] >= op - w && f[2] <= op + w)
-                    print $1 "\tsplit\t" rs "/" f[3]
+                for (j = 1; j <= n; j++) {
+                    split(sa[j], f, ",")
+                    if (near(f[1], f[2])) print $1 "\tsplit\t" strand "/" f[3]
+                }
             }
         }'
 }
@@ -46,21 +54,24 @@ while read -r c1 p1 c2 p2 type; do
     ev=${type}_${c1}_${p1}
     for S in AD2881 AD2882; do   # tumor, normal
         bam=results/igv/$S.sv_regions.bam
-        { links $bam $c1 $p1 $c2 $p2 | sed 's/$/\tbp1/'
-          links $bam $c2 $p2 $c1 $p1 | sed 's/$/\tbp2/'; } > $OUT/$ev.$S.links.tsv
+        tsv=$OUT/$ev.$S.links.tsv
+        { links $bam $c1 $p1 $c2 $p2 | sed 's/$/\tbp1/'     # look from both breakpoints
+          links $bam $c2 $p2 $c1 $p1 | sed 's/$/\tbp2/'; } > $tsv
 
-        pairs=$(awk '$2 == "pair"' $OUT/$ev.$S.links.tsv | cut -f1 | sort -u | wc -l)
-        splits=$(awk '$2 == "split"' $OUT/$ev.$S.links.tsv | cut -f1 | sort -u | wc -l)
-        strands=$(awk '$2 == "pair" && $4 == "bp1" {print $3}' $OUT/$ev.$S.links.tsv | sort | uniq -c |
+        # number of distinct reads of each type
+        read pairs splits <<< "$(awk '!seen[$1, $2]++ {n[$2]++} END {print n["pair"]+0, n["split"]+0}' $tsv)"
+        # strand combinations of the pairs seen from bp1, e.g. "+/-:12,-/+:3"
+        strands=$(awk '$2 == "pair" && $4 == "bp1" {print $3}' $tsv | sort | uniq -c |
                   awk '{printf "%s%s:%s", (NR > 1 ? "," : ""), $2, $1}')
         printf "%s\t%s\t%s\t%s\t%s\n" $ev $S $pairs $splits "${strands:--}" >> $OUT/summary.tsv
 
-        cut -f1 $OUT/$ev.$S.links.tsv | sort -u > $OUT/$ev.$S.reads.txt
+        # BAM with only the supporting reads, for IGV
+        cut -f1 $tsv | sort -u > $OUT/$ev.$S.reads.txt
         if [ -s $OUT/$ev.$S.reads.txt ]; then
             samtools view -b -N $OUT/$ev.$S.reads.txt -o $OUT/$ev.$S.bam $bam
             samtools index $OUT/$ev.$S.bam
         fi
-        rm $OUT/$ev.$S.links.tsv
+        rm $tsv
     done
 done
 

@@ -723,24 +723,24 @@ In short: the tumor has gained a few chromosome arms and lost nothing.
 ![FACETS clonality](figures/facets_clonality.png)
 
   
-**Clonality.** Each dot is a gain. The dots on the dashed line (17p and the focal 12p gain) are in every tumor cell, so they happened early. All the others are in only about 45–75% of the tumor cells, so they belong to a later subclone. These estimates rest on very small shifts in the log-ratio and should be taken as rough.
+**Clonality.** Each dot is a gain. The dots on the dashed line (17p and the focal 12p gain) are in every tumor cell, so they happened early. All the others are in only about 45–75% of the tumor cells, so they belong to a later subclone. These estimates are taken on very small shifts in the log-ratio and should be taken as rough.
 
 ---
 
-## 6. Critical assessment: why no meaningful SV was found
+## 6. Conclusion
 
-After calling, merging and checking by eye, **this analysis does not find any structural variant that could plausibly be driving this cancer.** The few credible events hit no cancer genes, and even the best one is close to the detection limit. Several reasons, partly about the data and partly about the tools, explain this:
+After calling, merging and checking by eye, this analysis does not find any structural variant that could plausibly be driving this cancer. The few credible events hit no cancer genes, and even the best one is close to the detection limit. Several reasons, partly about the data and partly about the tools, explain this:
 
-1. **The data are not sensitive enough.** With only 30% tumor cells, a heterozygous SV present in every tumor cell is carried by about 15% of the DNA molecules. At ~30–35x coverage that leaves about 5 supporting reads, and only 2–3 for a subclonal event. This is exactly where the callers' thresholds sit (`LowQual`, `MinSomaticScore`). Real events are lost, and the ones that survive are borderline. Detecting SVs reliably in a sample like this would need much higher depth (60–100x) or a purer tumor sample.
-2. **The two callers disagree.** Manta reports 48 somatic events, Delly 10, and only 6 overlap. When two tools using similar read evidence agree this little, most calls are near the noise level. Requiring agreement removes almost everything, and accepting a single caller lets artefacts in.
-3. **Short reads struggle in repeats.** Several calls sit in repetitive or duplicated DNA (*RHCE*/*RHD*, the chr21–chr22 centromeric regions, *KIF27*). There, a mis-mapped read looks exactly like an SV read. Manta's `MaxDepth` flag catches some of these, but not all. Long-read sequencing would resolve them.
-4. **The normal may not be fully normal.** The control is adjacent tissue. If it holds some tumor cells, true somatic SVs get a few reads in the normal and are filtered out as germline (the chr9 inversion has 15 tumor vs 3 normal reads). A blood sample would make a cleaner control.
-5. **The cancer is probably not driven by SVs.** The copy-number profile is quiet: mostly whole-arm gains, no losses, no LOH, no genome doubling. Gains of whole arms usually come from chromosomes mis-segregating during cell division, not from rearrangements. The driver is more likely a point mutation or small indel, which this analysis does not look at. SNV/indel calling would be the natural next step.
-
+- The data are not sensitive enough. With only 30% tumor cells, a heterozygous SV present in every tumor cell is carried by about 15% of the DNA molecules. At ~30–35x coverage that leaves about 5 supporting reads, and only 2–3 for a subclonal event. This is exactly where the callers' thresholds sit (`LowQual`, `MinSomaticScore`). Real events are lost, and the ones that survive are borderline. Detecting SVs reliably in a sample like this would need much higher depth (60–100x) or a purer tumor sample.
+- The two callers disagree. Manta reports 48 somatic events, Delly 10, and only 6 overlap. When two tools using similar read evidence agree this little, most calls are near the noise level. Requiring agreement removes almost everything, and accepting a single caller lets artefacts in.
+- Short reads struggle in repeats. Several calls sit in repetitive or duplicated DNA (*RHCE*/*RHD*, the chr21–chr22 centromeric regions, *KIF27*). There, a mis-mapped read looks exactly like an SV read. Manta's `MaxDepth` flag catches some of these, but not all. Probably long-read sequencing would resolve them.
+- The normal may not be fully normal. The control is adjacent tissue. If it holds some tumor cells, true somatic SVs get a few reads in the normal and are filtered out as germline (the chr9 inversion has 15 tumor vs 3 normal reads).
+- The cancer is probably not driven by SVs. The copy-number profile is quiet: mostly whole-arm gains, no losses, no LOH, no genome duplications. The driver is more likely a point mutation or small indel, which this analysis does not look at.
 ---
 
-## 7. Conclusion
+## AI disclaimer
 
-- The sample has **low purity (30%)** and a **near-diploid, quiet genome**. Its only changes are single-copy gains of 3q, 5p, 8q, 9q, 12p and 17p, some in all tumor cells and some in a subclone.
-- **Structural variant calling gave no meaningful result.** The callers agree on very few events. The most convincing one, a chr8–chr12 translocation at the start of a 12p gain, touches no cancer gene.
-- Given the low purity, the modest depth and the possibly contaminated normal, small or subclonal SVs could not have been detected even if present. The copy-number profile suggests that this tumor is not driven by structural rearrangements.
+This project was carried out with the help of **Claude** (Anthropic, model Claude Opus 5.5), used through **Claude Code**.
+
+- **Coding:** the AI helped write the scripts in `src/` (Slurm jobs, the Manta/Delly merge script, the read-support and FACETS plotting scripts). Every script was checked manually, run by me on the cluster, and understood before its results were used.
+- **Writing:** the AI helped draft and restructure parts of this report. This was done under my supervision: I decided the content and the interpretation, and I revised the final text.

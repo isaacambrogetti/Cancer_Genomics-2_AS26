@@ -24,77 +24,59 @@ import os
 import re
 import subprocess
 
+# Junction orientation = Delly's CT tag, e.g. "3to5": 3' end of breakpoint 1 joined to 5' end of breakpoint 2.
+# Swapping the two breakpoints swaps the two numbers.
 FLIP = {"3to5": "5to3", "5to3": "3to5", "3to3": "3to3", "5to5": "5to5", "NtoN": "NtoN"}
+# Manta has no CT tag: orientation implied by the SV type (NtoN = unknown, matches anything)
 CT_OF_TYPE = {"DEL": "3to5", "DUP": "5to3", "INS": "NtoN"}
-
-# Manta BND ALT bracket notation -> connection type seen from the record's own breakend
-BND_RE = [
-    (re.compile(r"^[A-Za-z]+\[(.+):(\d+)\[$"), "3to5"),  # t[p[
-    (re.compile(r"^[A-Za-z]+\](.+):(\d+)\]$"), "3to3"),  # t]p]
-    (re.compile(r"^\](.+):(\d+)\][A-Za-z]+$"), "5to3"),  # ]p]t
-    (re.compile(r"^\[(.+):(\d+)\[[A-Za-z]+$"), "5to5"),  # [p[t
-]
-
-
-def parse_bnd_alt(alt):
-    for rx, ct in BND_RE:
-        m = rx.match(alt)
-        if m:
-            return m.group(1), int(m.group(2)), ct
-    raise ValueError(f"unparsable BND ALT: {alt}")
 
 
 def read_vcf(lines):
-    """Return (contig header lines, records) from VCF text lines."""
+    """Return the ##contig header lines and the records (as dicts) of a VCF."""
     contigs, recs = [], []
     for line in lines:
+        line = line.rstrip("\n")
         if line.startswith("##contig"):
-            contigs.append(line.rstrip("\n"))
+            contigs.append(line)
         elif not line.startswith("#"):
-            f = line.rstrip("\n").split("\t")
+            f = line.split("\t")
             info = dict(kv.partition("=")[::2] for kv in f[7].split(";"))
-            recs.append(dict(chrom=f[0], pos=int(f[1]), id=f[2], alt=f[4], filter=f[6], info=info))
+            recs.append(dict(chrom=f[0], pos=int(f[1]), id=f[2], alt=f[4],
+                             filter=f[6].replace(";", ","), info=info))
     return contigs, recs
 
 
-def order(c1, p1, c2, p2, ct, rank):
-    """Lower breakend first; flip the orientation if the breakends are swapped."""
-    if (rank.get(c2, 1e9), p2) < (rank.get(c1, 1e9), p1):
-        return c2, p2, c1, p1, FLIP[ct]
-    return c1, p1, c2, p2, ct
+def parse_bnd_alt(alt):
+    """Manta BND ALT -> (partner chrom, partner pos, orientation).
+
+    e.g. N[chr2:100[  ->  ('chr2', 100, '3to5')
+      bracket after the base  -> our 3' end is joined, before it -> our 5' end
+      '[' -> partner's 5' end is joined, ']' -> partner's 3' end
+    """
+    m = re.search(r"([\[\]])(.+):(\d+)[\[\]]", alt)
+    ct = ("5" if alt[0] in "[]" else "3") + "to" + ("5" if m.group(1) == "[" else "3")
+    return m.group(2), int(m.group(3)), ct
 
 
 def to_event(r, rank, tool):
+    """One VCF record -> one event, with the lower breakpoint first."""
     info, svtype = r["info"], r["info"]["SVTYPE"]
-    if svtype != "BND":
-        c1, p1, c2, p2 = r["chrom"], r["pos"], r["chrom"], int(info["END"])
+    c1, p1 = r["chrom"], r["pos"]
+    if svtype != "BND":                 # DEL/DUP/INV/INS: both breakpoints on the same chromosome
+        c2, p2 = c1, int(info["END"])
         ct = info.get("CT") or CT_OF_TYPE.get(svtype, "NtoN")
-    elif tool == "Manta":
+    elif tool == "delly":               # Delly BND: partner breakpoint in CHR2/POS2
+        c2, p2, ct = info["CHR2"], int(info["POS2"]), info["CT"]
+    else:                               # Manta BND: partner breakpoint written in ALT
         c2, p2, ct = parse_bnd_alt(r["alt"])
-        c1, p1, c2, p2, ct = order(r["chrom"], r["pos"], c2, p2, ct, rank)
-    else:  # Delly BND: partner in CHR2/POS2
-        c1, p1, c2, p2, ct = order(r["chrom"], r["pos"], info["CHR2"], int(info["POS2"]), info["CT"], rank)
-    return dict(chrom1=c1, pos1=p1, chrom2=c2, pos2=p2, ct=ct, svtype=svtype,
-                **{f"{tool.lower()}_filter": r["filter"].replace(";", ",")})
 
+    if (rank[c2], p2) < (rank[c1], p1):  # put the lower breakpoint first
+        c1, p1, c2, p2, ct = c2, p2, c1, p1, FLIP[ct]
 
-def manta_events(path, rank):
-    with gzip.open(path, "rt") as fh:
-        _, recs = read_vcf(fh)
-    seen, events = set(), []
-    for r in recs:
-        if r["id"] in seen:
-            continue
-        seen.update([r["id"], r["info"].get("MATEID")])  # skip the BND mate record
-        events.append(to_event(r, rank, "Manta"))
-    return events
-
-
-def delly_events(path, rank, container):
-    cmd = ["apptainer", "exec", "--bind", "/data", container, "bcftools", "view", path]
-    out = subprocess.run(cmd, check=True, capture_output=True, text=True).stdout
-    _, recs = read_vcf(out.splitlines())
-    return [to_event(r, rank, "Delly") for r in recs]
+    event = dict(chrom1=c1, pos1=p1, chrom2=c2, pos2=p2, ct=ct, svtype=svtype,
+                 manta_filter="NA", delly_filter="NA")
+    event[tool + "_filter"] = r["filter"]
+    return event
 
 
 def same_event(m, d, tol):
@@ -104,6 +86,7 @@ def same_event(m, d, tol):
 
 
 def merge(manta, delly, tol):
+    """Pair each Delly event with the closest unused matching Manta event; keep the rest as they are."""
     used, merged = set(), []
     for d in delly:
         hits = [i for i, m in enumerate(manta) if i not in used and same_event(m, d, tol)]
@@ -124,13 +107,7 @@ def write_tsv(events, path):
     with open(path, "w") as fh:
         fh.write("\t".join(cols) + "\n")
         for e in events:
-            fh.write("\t".join(str(e.get(c, "NA")) for c in cols) + "\n")
-
-
-def bnd_alt(e):
-    """VCF breakend notation for the junction seen from breakpoint 1."""
-    p = f"{e['chrom2']}:{e['pos2']}"
-    return {"3to5": f"N[{p}[", "3to3": f"N]{p}]", "5to3": f"]{p}]N", "5to5": f"[{p}[N"}[e["ct"]]
+            fh.write("\t".join(str(e[c]) for c in cols) + "\n")
 
 
 def write_vcf(events, contigs, path):
@@ -147,11 +124,12 @@ def write_vcf(events, contigs, path):
                  '##INFO=<ID=DELLY_FILTER,Number=.,Type=String,Description="Delly FILTER (NA = not called)">\n'
                  "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
         for i, e in enumerate(events, 1):
-            mf, df = e.get("manta_filter", "NA"), e.get("delly_filter", "NA")
+            mf, df = e["manta_filter"], e["delly_filter"]
             filt = "PASS" if "PASS" in (mf, df) else ";".join(f for f in (mf, df) if f != "NA")
             info = f"SVTYPE={e['svtype']}"
-            if e["svtype"] == "BND":
-                alt = bnd_alt(e)
+            if e["svtype"] == "BND":    # breakend notation, as seen from breakpoint 1
+                p = f"{e['chrom2']}:{e['pos2']}"
+                alt = {"3to5": f"N[{p}[", "3to3": f"N]{p}]", "5to3": f"]{p}]N", "5to5": f"[{p}[N"}[e["ct"]]
             else:
                 alt = f"<{e['svtype']}>"
                 info += f";END={e['pos2']}"
@@ -169,16 +147,26 @@ def main():
     ap.add_argument("--tol", type=int, default=500, help="max distance per breakpoint to call a match (bp)")
     a = ap.parse_args()
 
+    # Manta VCF (gzipped text); its contig order is used to sort everything
     with gzip.open(a.manta, "rt") as fh:
-        contigs, _ = read_vcf(fh)
+        contigs, manta_recs = read_vcf(fh)
     rank = {re.search(r"ID=([^,>]+)", c).group(1): i for i, c in enumerate(contigs)}
 
-    manta = manta_events(a.manta, rank)
-    delly = delly_events(a.delly, rank, a.container)
-    events = merge(manta, delly, a.tol)
-    events.sort(key=lambda e: (rank.get(e["chrom1"], 1e9), e["pos1"], e["pos2"]))
+    manta, mates = [], set()
+    for r in manta_recs:
+        if r["id"] in mates:    # second record of a BND pair: already added with its mate
+            continue
+        mates.add(r["info"].get("MATEID"))
+        manta.append(to_event(r, rank, "manta"))
 
-    passed = [e for e in events if "PASS" in (e.get("manta_filter"), e.get("delly_filter"))]
+    # Delly BCF (binary): convert to text with bcftools
+    cmd = ["apptainer", "exec", "--bind", "/data", a.container, "bcftools", "view", a.delly]
+    _, delly_recs = read_vcf(subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.splitlines())
+    delly = [to_event(r, rank, "delly") for r in delly_recs]
+
+    events = merge(manta, delly, a.tol)
+    events.sort(key=lambda e: (rank[e["chrom1"]], e["pos1"], e["pos2"]))
+    passed = [e for e in events if "PASS" in (e["manta_filter"], e["delly_filter"])]
 
     os.makedirs(a.outdir, exist_ok=True)
     out = os.path.join(a.outdir, "somatic_SV_merged")
@@ -186,7 +174,7 @@ def main():
     write_tsv(passed, out + "_pass.tsv")
     write_vcf(passed, contigs, out + "_pass.vcf")
 
-    both = sum("manta_filter" in e and "delly_filter" in e for e in events)
+    both = sum(e["manta_filter"] != "NA" and e["delly_filter"] != "NA" for e in events)
     print(f"Manta: {len(manta)}  Delly: {len(delly)}  merged: {len(events)}  in both: {both}  passed: {len(passed)}")
     print(f"wrote {out}.tsv, {out}_pass.tsv, {out}_pass.vcf")
 

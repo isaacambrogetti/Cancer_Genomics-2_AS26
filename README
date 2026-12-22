@@ -54,3 +54,9 @@ chr8    49041532        chr12   16754820        BND     PASS    LowQual
 chr9    83888013        chr9    85841926        INV     MinSomaticScore PASS
 chr21   10452432        chr22   10754723        BND     MaxDepth        PASS
 ```
+
+The third filtering results is similar to the second because there are not mutation detected by both that neither passed the filters. 
+
+Considering the results, the most interesting one to visualize is the only one that pass the filters in both methods:  
+```chr1    25283660        chr1    25409849        INV```
+I need to filter the 
